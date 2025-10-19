@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Retificator 3000 - GuMunariZKPT</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Libre+Barcode+39+Extended+Text&display=swap" rel="stylesheet">
+  <style>
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', sans-serif;
+      background: linear-gradient(135deg, #1a001f 0%, #3a005f 100%);
+      background-attachment: fixed;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 40px 20px;
+      overflow-x: hidden;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 40px;
+      flex-wrap: wrap;
+      text-align: center;
+    }
+
+    .header-text {
+      animation: fadeIn 2s ease-in-out;
+    }
+
+    h1 {
+      font-family: 'Libre Barcode 39 Extended Text', cursive;
+      font-size: 4em;
+      color: #ffffffee;
+      margin: 0;
+      text-shadow: 0 0 10px #c96cff;
+    }
+
+    h2 {
+      font-size: 1em;
+      font-weight: normal;
+      color: #ddd;
+      margin-top: 8px;
+    }
+
+    #previewImage {
+      width: 200px;
+      height: auto;
+      border-radius: 15px;
+      box-shadow: 0 0 20px rgba(255, 255, 255, 0.2);
+      filter: saturate(1.2) blur(0.3px);
+      transition: transform 0.5s;
+    }
+
+    #previewImage:hover {
+      transform: scale(1.05);
+    }
+
+    .glass {
+      backdrop-filter: blur(15px) brightness(1.1);
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 20px;
+      padding: 30px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      margin-top: 40px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    canvas {
+      border-radius: 10px;
+      max-width: 100%;
+      background-color: #000;
+      margin-bottom: 20px;
+    }
+
+    input[type="file"], button {
+      margin: 10px;
+      padding: 12px 20px;
+      font-size: 16px;
+      border-radius: 8px;
+      border: none;
+      background: linear-gradient(145deg, #7c3aed, #a855f7);
+      color: white;
+      cursor: pointer;
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+
+    input[type="file"] {
+      background: rgba(255, 255, 255, 0.08);
+      border: 2px dashed #c084fc;
+      color: #eee;
+    }
+
+    input[type="file"]:hover, button:hover {
+      transform: scale(1.05);
+      box-shadow: 0 0 12px rgba(203, 133, 255, 0.6);
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(-10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="header-text">
+      <h1>Retificator 3000</h1>
+      <h2>Desenvolvido por GuMunariZKPT</h2>
+    </div>
+    <img id="previewImage" src="zekpta_logo.png" alt="Prévia do Retificador">
+  </div>
+
+  <div class="glass">
+    <input type="file" id="fileInput" accept="image/*">
+    <canvas id="mainCanvas"></canvas>
+    <canvas id="outputCanvas"></canvas>
+    <button id="downloadBtn">Baixar imagem retificada</button>
+  </div>
+
+  <script async src="https://docs.opencv.org/4.x/opencv.js"></script>
+  <script>
+    const mainCanvas = document.getElementById('mainCanvas');
+    const outputCanvas = document.getElementById('outputCanvas');
+    const mainCtx = mainCanvas.getContext('2d');
+    const outputCtx = outputCanvas.getContext('2d');
+    const imgElement = new Image();
+    let srcMat = null;
+    let pontos = [];
+    let draggingIndex = -1;
+    const handleRadius = 8;
+    const clickThreshold = 10;
+
+    document.getElementById('fileInput').addEventListener('change', function(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      imgElement.onload = () => {
+        mainCanvas.width = imgElement.naturalWidth;
+        mainCanvas.height = imgElement.naturalHeight;
+        mainCtx.drawImage(imgElement, 0, 0);
+
+        pontos = [
+          { x: 0, y: 0 },
+          { x: imgElement.width / 2, y: 0 },
+          { x: imgElement.width, y: 0 },
+          { x: imgElement.width, y: imgElement.height },
+          { x: imgElement.width / 2, y: imgElement.height },
+          { x: 0, y: imgElement.height }
+        ];
+
+        if (srcMat) srcMat.delete();
+        srcMat = cv.imread(imgElement);
+        desenhar();
+        gerarRetificado();
+      };
+      imgElement.src = URL.createObjectURL(file);
+    });
+
+    function desenhar() {
+      mainCtx.clearRect(0, 0, mainCanvas.width, mainCanvas.height);
+      mainCtx.drawImage(imgElement, 0, 0);
+      mainCtx.strokeStyle = 'violet';
+      mainCtx.lineWidth = 2;
+      mainCtx.beginPath();
+      mainCtx.moveTo(pontos[0].x, pontos[0].y);
+      pontos.forEach((p, i) => { if (i > 0) mainCtx.lineTo(p.x, p.y); });
+      mainCtx.closePath();
+      mainCtx.stroke();
+      pontos.forEach((pt, i) => {
+        mainCtx.beginPath();
+        mainCtx.arc(pt.x, pt.y, handleRadius, 0, 2 * Math.PI);
+        mainCtx.fillStyle = i === draggingIndex ? '#ffff88' : '#dda0ff';
+        mainCtx.fill();
+        mainCtx.stroke();
+      });
+    }
+
+    function gerarRetificado() {
+      if (!srcMat || pontos.length < 6) return;
+
+      const ptTL = pontos[0], ptTC = pontos[1], ptTR = pontos[2];
+      const ptBR = pontos[3], ptBC = pontos[4], ptBL = pontos[5];
+
+      const lenTop = Math.hypot(ptTR.x - ptTL.x, ptTR.y - ptTL.y);
+      const lenBot = Math.hypot(ptBR.x - ptBL.x, ptBR.y - ptBL.y);
+      const lenLeft = Math.hypot(ptTL.x - ptBL.x, ptTL.y - ptBL.y);
+      const lenRight = Math.hypot(ptTR.x - ptBR.x, ptTR.y - ptBR.y);
+      const outputWidth = Math.round((lenTop + lenBot) / 2);
+      const outputHeight = Math.round((lenLeft + lenRight) / 2);
+
+      const srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        ptTL.x, ptTL.y, ptTR.x, ptTR.y,
+        ptBR.x, ptBR.y, ptBL.x, ptBL.y
+      ]);
+      const dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        0, 0, outputWidth, 0,
+        outputWidth, outputHeight, 0, outputHeight
+      ]);
+
+      const M = cv.getPerspectiveTransform(srcTri, dstTri);
+      const dsize = new cv.Size(outputWidth, outputHeight);
+      const dst = new cv.Mat();
+      cv.warpPerspective(srcMat, dst, M, dsize, cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
+      outputCanvas.width = outputWidth;
+      outputCanvas.height = outputHeight;
+      cv.imshow(outputCanvas, dst);
+      srcTri.delete(); dstTri.delete(); dst.delete(); M.delete();
+    }
+
+    document.getElementById('downloadBtn').addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = 'imagem-retificada.png';
+      link.href = outputCanvas.toDataURL('image/png');
+      link.click();
+    });
+
+    mainCanvas.addEventListener('mousedown', (e) => {
+      const rect = mainCanvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      draggingIndex = pontos.findIndex(pt => Math.hypot(pt.x - mx, pt.y - my) < clickThreshold);
+    });
+
+    mainCanvas.addEventListener('mousemove', (e) => {
+      if (draggingIndex < 0) return;
+      const rect = mainCanvas.getBoundingClientRect();
+      pontos[draggingIndex].x = e.clientX - rect.left;
+      pontos[draggingIndex].y = e.clientY - rect.top;
+      desenhar();
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (draggingIndex >= 0) {
+        draggingIndex = -1;
+        gerarRetificado();
+      }
+    });
+  </script>
+</body>
+</html>
