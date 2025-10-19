@@ -11,7 +11,6 @@
       margin: 0;
       font-family: 'Segoe UI', sans-serif;
       background: linear-gradient(135deg, #1a001f 0%, #3a005f 100%);
-      background-attachment: fixed;
       color: #fff;
       display: flex;
       flex-direction: column;
@@ -19,7 +18,6 @@
       justify-content: center;
       min-height: 100vh;
       padding: 40px 20px;
-      overflow-x: hidden;
     }
 
     .header {
@@ -52,15 +50,8 @@
 
     #previewImage {
       width: 200px;
-      height: auto;
       border-radius: 15px;
       box-shadow: 0 0 20px rgba(255, 255, 255, 0.2);
-      filter: saturate(1.2) blur(0.3px);
-      transition: transform 0.5s;
-    }
-
-    #previewImage:hover {
-      transform: scale(1.05);
     }
 
     .glass {
@@ -74,13 +65,29 @@
       display: flex;
       flex-direction: column;
       align-items: center;
+      position: relative;
     }
 
     canvas {
       border-radius: 10px;
-      max-width: 100%;
       background-color: #000;
       margin-bottom: 20px;
+      display: block;
+      max-width: 100%;
+    }
+
+    .point {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      background: #ff5c5c;
+      border-radius: 50%;
+      border: 2px solid #fff;
+      cursor: grab;
+      box-shadow: 0 0 8px rgba(255, 100, 255, 0.8);
+      user-select: none;
+      transform: translate(-7px, -7px);
+      display: none; 
     }
 
     input[type="file"], button {
@@ -92,18 +99,12 @@
       background: linear-gradient(145deg, #7c3aed, #a855f7);
       color: white;
       cursor: pointer;
-      transition: transform 0.2s, box-shadow 0.2s;
     }
 
     input[type="file"] {
       background: rgba(255, 255, 255, 0.08);
       border: 2px dashed #c084fc;
       color: #eee;
-    }
-
-    input[type="file"]:hover, button:hover {
-      transform: scale(1.05);
-      box-shadow: 0 0 12px rgba(203, 133, 255, 0.6);
     }
 
     @keyframes fadeIn {
@@ -121,100 +122,132 @@
     <img id="previewImage" src="zekpta_logo.png" alt="Prévia do Retificador">
   </div>
 
-  <div class="glass">
-    <input type="file" id="fileInput" accept="image/*">
-    <canvas id="mainCanvas"></canvas>
+  <div class="glass" id="container">
+    <input type="file" id="upload" accept="image/*" />
+    <canvas id="canvas"></canvas>
+
+    <!-- Handles -->
+    <div class="point" id="p0"></div>
+    <div class="point" id="p1"></div>
+    <div class="point" id="p2"></div>
+    <div class="point" id="p3"></div>
+
+    <button id="rectify">Corrigir Perspectiva</button>
     <canvas id="outputCanvas"></canvas>
     <button id="downloadBtn">Baixar imagem retificada</button>
   </div>
 
-  <script async src="https://docs.opencv.org/4.x/opencv.js"></script>
+  <script async src="https://docs.opencv.org/4.x/opencv.js" onload="onOpenCvReady();"></script>
   <script>
-    const mainCanvas = document.getElementById('mainCanvas');
+    const container = document.getElementById('container');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
     const outputCanvas = document.getElementById('outputCanvas');
-    const mainCtx = mainCanvas.getContext('2d');
-    const outputCtx = outputCanvas.getContext('2d');
-    const imgElement = new Image();
-    let srcMat = null;
-    let pontos = [];
-    let draggingIndex = -1;
-    const handleRadius = 8;
-    const clickThreshold = 10;
+    let img = new Image();
 
-    document.getElementById('fileInput').addEventListener('change', function(e) {
-      const file = e.target.files[0];
-      if (!file) return;
-      imgElement.onload = () => {
-        mainCanvas.width = imgElement.naturalWidth;
-        mainCanvas.height = imgElement.naturalHeight;
-        mainCtx.drawImage(imgElement, 0, 0);
+    let points = [[50, 50], [300, 50], [300, 300], [50, 300]];
+    let dragging = null;
+    const pointElems = [0, 1, 2, 3].map(i => document.getElementById('p' + i));
 
-        pontos = [
-          { x: 0, y: 0 },
-          { x: imgElement.width / 2, y: 0 },
-          { x: imgElement.width, y: 0 },
-          { x: imgElement.width, y: imgElement.height },
-          { x: imgElement.width / 2, y: imgElement.height },
-          { x: 0, y: imgElement.height }
-        ];
-
-        if (srcMat) srcMat.delete();
-        srcMat = cv.imread(imgElement);
-        desenhar();
-        gerarRetificado();
-      };
-      imgElement.src = URL.createObjectURL(file);
-    });
-
-    function desenhar() {
-      mainCtx.clearRect(0, 0, mainCanvas.width, mainCanvas.height);
-      mainCtx.drawImage(imgElement, 0, 0);
-      mainCtx.strokeStyle = 'violet';
-      mainCtx.lineWidth = 2;
-      mainCtx.beginPath();
-      mainCtx.moveTo(pontos[0].x, pontos[0].y);
-      pontos.forEach((p, i) => { if (i > 0) mainCtx.lineTo(p.x, p.y); });
-      mainCtx.closePath();
-      mainCtx.stroke();
-      pontos.forEach((pt, i) => {
-        mainCtx.beginPath();
-        mainCtx.arc(pt.x, pt.y, handleRadius, 0, 2 * Math.PI);
-        mainCtx.fillStyle = i === draggingIndex ? '#ffff88' : '#dda0ff';
-        mainCtx.fill();
-        mainCtx.stroke();
+    function updatePointsUI() {
+      const rect = container.getBoundingClientRect();
+      const canvasRect = canvas.getBoundingClientRect();
+      const offsetX = canvasRect.left - rect.left;
+      const offsetY = canvasRect.top - rect.top;
+      pointElems.forEach((el, i) => {
+        el.style.left = `${offsetX + points[i][0]}px`;
+        el.style.top = `${offsetY + points[i][1]}px`;
       });
     }
 
-    function gerarRetificado() {
-      if (!srcMat || pontos.length < 6) return;
+    pointElems.forEach((el, idx) => {
+      el.addEventListener('mousedown', e => {
+        e.preventDefault();
+        dragging = idx;
+      });
+    });
 
-      const ptTL = pontos[0], ptTC = pontos[1], ptTR = pontos[2];
-      const ptBR = pontos[3], ptBC = pontos[4], ptBL = pontos[5];
+    window.addEventListener('mouseup', () => dragging = null);
 
-      const lenTop = Math.hypot(ptTR.x - ptTL.x, ptTR.y - ptTL.y);
-      const lenBot = Math.hypot(ptBR.x - ptBL.x, ptBR.y - ptBL.y);
-      const lenLeft = Math.hypot(ptTL.x - ptBL.x, ptTL.y - ptBL.y);
-      const lenRight = Math.hypot(ptTR.x - ptBR.x, ptTR.y - ptBR.y);
-      const outputWidth = Math.round((lenTop + lenBot) / 2);
-      const outputHeight = Math.round((lenLeft + lenRight) / 2);
+    container.addEventListener('mousemove', e => {
+      if (dragging !== null) {
+        const canvasRect = canvas.getBoundingClientRect();
+        const x = e.clientX - canvasRect.left;
+        const y = e.clientY - canvasRect.top;
+        points[dragging] = [x, y];
+        draw();
+        updatePointsUI();
+      }
+    });
 
-      const srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-        ptTL.x, ptTL.y, ptTR.x, ptTR.y,
-        ptBR.x, ptBR.y, ptBL.x, ptBL.y
-      ]);
-      const dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-        0, 0, outputWidth, 0,
-        outputWidth, outputHeight, 0, outputHeight
-      ]);
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = "violet";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(...points[0]);
+      for (let i = 1; i < 4; i++) ctx.lineTo(...points[i]);
+      ctx.closePath();
+      ctx.stroke();
+    }
 
-      const M = cv.getPerspectiveTransform(srcTri, dstTri);
-      const dsize = new cv.Size(outputWidth, outputHeight);
-      const dst = new cv.Mat();
-      cv.warpPerspective(srcMat, dst, M, dsize, cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
-      outputCanvas.width = outputWidth;
-      outputCanvas.height = outputHeight;
-      cv.imshow(outputCanvas, dst);
-      srcTri.delete(); dstTri.delete(); dst.delete(); M.delete();
+    document.getElementById('upload').addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        img.onload = () => {
+          canvas.width = img.width;
+          canvas.height = img.height;
+          outputCanvas.width = img.width;
+          outputCanvas.height = img.height;
+          points = [
+            [0, 0],
+            [img.width, 0],
+            [img.width, img.height],
+            [0, img.height]
+          ];
+          draw();
+          updatePointsUI();
+          pointElems.forEach(p => p.style.display = 'block');
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    function onOpenCvReady() {
+      document.getElementById('rectify').addEventListener('click', () => {
+        const pureCanvas = document.createElement('canvas');
+        pureCanvas.width = img.width;
+        pureCanvas.height = img.height;
+        const pureCtx = pureCanvas.getContext('2d');
+        pureCtx.drawImage(img, 0, 0, img.width, img.height);
+
+        const src = cv.imread(pureCanvas);
+        const dst = new cv.Mat();
+
+        const vecTop = [points[1][0] - points[0][0], points[1][1] - points[0][1]];
+        const vecLeft = [points[3][0] - points[0][0], points[3][1] - points[0][1]];
+        const width = Math.hypot(...vecTop);
+        const height = Math.hypot(...vecLeft);
+        const dsize = new cv.Size(Math.round(width), Math.round(height));
+
+        const srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, points.flat());
+        const dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+          0, 0,
+          width, 0,
+          width, height,
+          0, height
+        ]);
+
+        const M = cv.getPerspectiveTransform(srcTri, dstTri);
+        cv.warpPerspective(src, dst, M, dsize, cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
+        cv.imshow('outputCanvas', dst);
+
+        src.delete(); dst.delete(); M.delete(); srcTri.delete(); dstTri.delete();
+      });
     }
 
     document.getElementById('downloadBtn').addEventListener('click', () => {
@@ -224,26 +257,7 @@
       link.click();
     });
 
-    mainCanvas.addEventListener('mousedown', (e) => {
-      const rect = mainCanvas.getBoundingClientRect();
-      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-      draggingIndex = pontos.findIndex(pt => Math.hypot(pt.x - mx, pt.y - my) < clickThreshold);
-    });
-
-    mainCanvas.addEventListener('mousemove', (e) => {
-      if (draggingIndex < 0) return;
-      const rect = mainCanvas.getBoundingClientRect();
-      pontos[draggingIndex].x = e.clientX - rect.left;
-      pontos[draggingIndex].y = e.clientY - rect.top;
-      desenhar();
-    });
-
-    window.addEventListener('mouseup', () => {
-      if (draggingIndex >= 0) {
-        draggingIndex = -1;
-        gerarRetificado();
-      }
-    });
+    window.addEventListener('resize', updatePointsUI);
   </script>
 </body>
 </html>
